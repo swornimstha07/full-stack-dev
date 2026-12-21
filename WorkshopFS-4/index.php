@@ -2,20 +2,57 @@
 require_once 'functions.php';
 require 'connect.php';
 
-$stmt = $pdo->prepare(
-    'SELECT c.CourseID, c.Title, c.Description, c.Image, c.Weeks, l.LevelDifficulty
-     FROM Course c
-     JOIN CourseLevel l ON c.LevelID = l.LevelID'
-);
-$stmt->execute();
+// 1. Read what the user typed
+$search  = trim($_GET['q'] ?? '');
+$filter  = trim($_GET['filter'] ?? '');
+$page    = max(1, (int) ($_GET['page'] ?? 1));
+$perPage = 10;
 
+// 2. Build the WHERE part (search is always on, filter only if chosen)
+$where  = 'WHERE c.Title LIKE :search';
+$params = ['search' => '%' . $search . '%'];
+
+if ($filter !== '') {
+    $where .= ' AND c.LevelID = :filter';
+    $params['filter'] = $filter;
+}
+
+// 3. Count the matching courses, then work out the pages
+$stmt = $pdo->prepare('SELECT COUNT(*) FROM Course c ' . $where);
+$stmt->execute($params);
+$totalRecords = (int) $stmt->fetchColumn();
+
+$totalPages = max(1, (int) ceil($totalRecords / $perPage));
+$page       = min($page, $totalPages);
+$offset     = ($page - 1) * $perPage;
+
+// 4. Get only the courses for this page
+$stmt = $pdo->prepare(
+    "SELECT c.CourseID, c.Title, c.Description, c.Image, c.Weeks, l.LevelDifficulty
+     FROM Course c
+     JOIN CourseLevel l ON c.LevelID = l.LevelID
+     $where
+     ORDER BY c.CourseID DESC
+     LIMIT $perPage OFFSET $offset"
+);
+$stmt->execute($params);
+
+// levels for the dropdown
+$levels = $pdo->query('SELECT * FROM CourseLevel')->fetchAll();
+
+// 5. Put the rows in the shape functions.php expects
 $featuredCourses = [];
 foreach ($stmt->fetchAll() as $row) {
+    $img = $row["Image"] ?? '';
+    // old rows hold a web link, new rows hold an uploaded file name
+    if ($img !== '' && !str_starts_with($img, 'http')) {
+        $img = 'uploads/' . rawurlencode($img);
+    }
     $featuredCourses[] = [
         "id" => $row["CourseID"],
         "title" => $row["Title"],
         "description" => $row["Description"] ?? '',
-        "image" => $row["Image"] ?? '',
+        "image" => $img,
         "alt" => $row["Title"],
         "category" => ["Level" => $row["LevelDifficulty"], "Length" => $row["Weeks"]]
     ];
@@ -50,6 +87,24 @@ $totalWeeks = getTotalWeeks($featuredCourses);
         <main>
             <section id="courses">
                 <h2>Courses</h2>
+
+                <form method="get" action="index.php" class="search-form">
+                    <input type="search" name="q" placeholder="Search"
+                        value="<?= htmlspecialchars($search) ?>">
+
+                    <select name="filter">
+                        <option value="">All levels</option>
+                        <?php foreach ($levels as $l): ?>
+                            <option value="<?= $l['LevelID'] ?>" <?= (string) $l['LevelID'] === $filter ? 'selected' : '' ?>>
+                                <?= htmlspecialchars($l['LevelDifficulty']) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+
+                    <button type="submit">Search</button>
+                    <a href="index.php">Reset</a>
+                </form>
+
                 <div class="cards">
                     <?php if (!$featuredCourses): ?>
                     <p>No records found.</p>
@@ -57,7 +112,9 @@ $totalWeeks = getTotalWeeks($featuredCourses);
 
                     <?php foreach ($featuredCourses as $course): ?>
                     <article>
+                        <?php if ($course["image"] !== ''): ?>
                         <img src="<?= htmlspecialchars($course["image"]) ?>" alt="<?= htmlspecialchars($course["alt"]) ?>">
+                        <?php endif; ?>
                         <h3><?= htmlspecialchars($course["title"]) ?></h3>
                         <p><?= htmlspecialchars($course["description"]) ?></p>
                         <span><?= htmlspecialchars($course["category"]["Level"]) ?> - <?= formatDuration($course["category"]["Length"]) ?></span>
@@ -66,6 +123,19 @@ $totalWeeks = getTotalWeeks($featuredCourses);
                     </article>
                     <?php endforeach; ?>
                 </div>
+
+                <div class="pagination">
+                    <?php for ($i = 1; $i <= $totalPages; $i++): ?>
+                        <?php
+                        $url = 'index.php?' . http_build_query([
+                            'q' => $search,
+                            'filter' => $filter,
+                            'page' => $i
+                        ]);
+                        ?>
+                        <a href="<?= htmlspecialchars($url) ?>" class="<?= $i === $page ? 'active' : '' ?>"><?= $i ?></a>
+                    <?php endfor; ?>
+                </div>
             </section>
 
             <section id="beginner">
@@ -73,7 +143,9 @@ $totalWeeks = getTotalWeeks($featuredCourses);
                 <div class="cards">
                     <?php foreach ($beginnerCourses as $course): ?>
                     <article>
+                        <?php if ($course["image"] !== ''): ?>
                         <img src="<?= htmlspecialchars($course["image"]) ?>" alt="<?= htmlspecialchars($course["alt"]) ?>">
+                        <?php endif; ?>
                         <h3><?= htmlspecialchars($course["title"]) ?></h3>
                         <p><?= htmlspecialchars($course["description"]) ?></p>
                         <span><?= htmlspecialchars($course["category"]["Level"]) ?> - <?= formatDuration($course["category"]["Length"]) ?></span>

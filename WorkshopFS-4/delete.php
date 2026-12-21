@@ -19,6 +19,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         $stmt = $pdo->prepare('DELETE FROM Course WHERE CourseID = ?');
         $stmt->execute([$id]);
+
+        // delete the image file after the DELETE worked
+        if (!empty($course['Image'])) {
+            $path = __DIR__ . '/uploads/' . basename($course['Image']);
+            if (is_file($path)) {
+                unlink($path);
+            }
+        }
+
         header('Location: index.php');
         exit;
     } catch (PDOException $e) {
